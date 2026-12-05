@@ -75,6 +75,37 @@ class _Verify:
             "matchedRules": [{"ruleId": "r-1", "ruleName": rule, "action": "DENY"}],
         }
 
+    def require_approval(self, stage, tool, also_denied=False):
+        """Denied by a rule that asks for approval, and by an outright deny too
+        when ``also_denied``."""
+        matched = [
+            {
+                "ruleId": "r-3",
+                "ruleName": "Refunds need approval",
+                "action": "DENY",
+                "requiresApproval": True,
+            }
+        ]
+        if also_denied:
+            matched.append({"ruleId": "r-1", "ruleName": "No refunds", "action": "DENY"})
+        self.rules[(stage, tool)] = {"decision": "DENY", "matchedRules": matched}
+
+    def approved(self, stage, tool):
+        """Allowed because an approval let the call past a rule that asks for one."""
+        self.rules[(stage, tool)] = {
+            "decision": "ALLOW",
+            "matchedRules": [{"ruleId": "r-4", "ruleName": "Maria approved", "action": "ALLOW"}],
+            "exceptedRules": [
+                {
+                    "ruleId": "r-3",
+                    "ruleName": "Refunds need approval",
+                    "exceptionRuleId": "r-4",
+                    "exceptionRuleName": "Maria approved",
+                    "expiresAt": "2026-12-06T18:00:00Z",
+                }
+            ],
+        }
+
     def stages(self):
         return [
             (r["body"]["stage"], (r["body"].get("tool") or {}).get("name", ""))

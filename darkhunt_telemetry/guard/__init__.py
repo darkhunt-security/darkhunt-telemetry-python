@@ -14,7 +14,7 @@ Configured from the environment (``DARKHUNT_GUARD_MODE``, ``DARKHUNT_GUARD_FAIL`
 from .config import FailMode, GuardConfig, GuardMode, configure_guard, get_config, reset_config
 from .content import acheck_input, acheck_output, check_input, check_output
 from .decorator import guard
-from .verdict import DarkhuntBlocked, RuleMatch, Verdict, refusal
+from .verdict import DarkhuntBlocked, ExceptedRule, RuleMatch, Verdict, refusal
 
 __all__ = [
     "guard",
@@ -31,5 +31,6 @@ __all__ = [
     "FailMode",
     "Verdict",
     "RuleMatch",
+    "ExceptedRule",
     "DarkhuntBlocked",
 ]

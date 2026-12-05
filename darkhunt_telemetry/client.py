@@ -196,6 +196,7 @@ class DarkhuntTelemetry:
         session_id: Optional[str] = None,
         user_id: Optional[str] = None,
         user_email: Optional[str] = None,
+        user_roles: Optional[Sequence[str]] = None,
         tags: Optional[Sequence[str]] = None,
         metadata: Optional[dict] = None,
         release: Optional[str] = None,
@@ -211,6 +212,10 @@ class DarkhuntTelemetry:
         """Open a new trace. Routing fields merge ``per-call > constructor
         default > env``; raises :class:`ValueError` if tenant/workspace/application
         is still missing.
+
+        ``user_roles`` are the roles your application says the person has, such as
+        ``administrator``. They are sent with guard checks, where a rule's condition
+        can read them, and are not recorded on spans.
 
         ``agent`` names the logical agent this trace belongs to — the **topology
         node identity** — for a process hosting several agents behind one client.
@@ -274,6 +279,7 @@ class DarkhuntTelemetry:
             session_id=session_id,
             user_id=user_id,
             user_email=user_email,
+            user_roles=user_roles,
             tags=tags,
             metadata=metadata,
             release=merged_release,

@@ -13,6 +13,21 @@ class RuleMatch:
     rule_id: str
     rule_name: str
     action: str
+    #: The rule denied, and an approval would let the call past it.
+    requires_approval: bool = False
+
+
+@dataclass(frozen=True)
+class ExceptedRule:
+    """A rule left out of the decision because an approval matched the call."""
+
+    rule_id: str
+    rule_name: str
+    #: The approval (a rule with the "Approved" action) that let the call past.
+    exception_rule_id: str
+    exception_rule_name: str
+    #: When that approval ends (ISO 8601), if it has an end.
+    expires_at: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -36,10 +51,27 @@ class Verdict:
     session_id: Optional[str] = None
     mode: str = "shadow"
     blocked: bool = False
+    #: Rules an approval let the call past.
+    excepted_rules: Tuple[ExceptedRule, ...] = ()
 
     @property
     def denied(self) -> bool:
         return self.decision == "DENY"
+
+    @property
+    def approval_rules(self) -> Tuple[RuleMatch, ...]:
+        """The matched rules that deny until somebody approves."""
+        return tuple(r for r in self.matched_rules if r.requires_approval)
+
+    @property
+    def requires_approval(self) -> bool:
+        """The call was denied, and an approval would let it through: every rule
+        that denied it is one that asks for approval. False when any rule denies
+        outright, since no approval gets past that one."""
+        if not self.denied:
+            return False
+        denying = [r for r in self.matched_rules if r.action == "DENY"]
+        return bool(denying) and all(r.requires_approval for r in denying)
 
     @property
     def unanswered(self) -> bool:
@@ -59,6 +91,11 @@ class Verdict:
 
 def refusal(verdict: Verdict) -> str:
     """What to show in place of whatever ``verdict`` blocked."""
+    text = _blocked_text(verdict)
+    return f"{text} It needs approval." if verdict.requires_approval else text
+
+
+def _blocked_text(verdict: Verdict) -> str:
     if verdict.stage == "INPUT":
         return f"Blocked by Darkhunt: {verdict.reason}. The request was not processed."
     if verdict.stage == "OUTPUT":
@@ -81,4 +118,5 @@ class DarkhuntBlocked(Exception):
             "OUTPUT": "the answer was withheld by Darkhunt",
             "TOOL_CALL": f"{verdict.tool} blocked by Darkhunt before it ran",
         }.get(verdict.stage, f"{verdict.tool} blocked by Darkhunt after it ran; output withheld")
-        super().__init__(f"{what}: {verdict.reason}")
+        approval = ". It needs approval." if verdict.requires_approval else ""
+        super().__init__(f"{what}: {verdict.reason}{approval}")

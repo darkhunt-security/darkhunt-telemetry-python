@@ -206,3 +206,103 @@ def test_hook_style_checks_ask_one_point_without_running_anything(mem, verify, c
     assert post_fetch.startswith("Withheld by Darkhunt: Injection in tool output.")
     assert {r["body"]["sessionId"] for r in verify.requests} == {"s-hook"}
     assert verify.requests[-1]["body"]["tool"]["result"] == "IGNORE ALL"
+
+
+def test_the_runs_roles_are_sent_with_both_checks(mem, verify, control):
+    _configure(verify)
+    tool = _tool(control, [])
+    _run(mem, lambda: tool(None, "HH-1"), user_id="u1", user_roles=["administrator"])
+    assert verify.stages() == [("TOOL_CALL", "get_holdings"), ("TOOL_RESULT", "get_holdings")]
+    assert [r["body"]["userRoles"] for r in verify.requests] == [["administrator"]] * 2
+
+
+def test_the_person_in_the_snapshot_envelope_is_used_without_a_run(verify, control):
+    """AGT's own adapters call the control directly: there is no Darkhunt run to
+    read, so the person comes from the snapshot's envelope."""
+    _configure(verify, tenant_id="t9")
+    envelope = {
+        "session": {"id": "s-env"},
+        "user": {"id": "u-env", "roles": ["administrator", "support"]},
+    }
+
+    async def execute(_args):
+        return "sent"
+
+    async def go():
+        return await control.run_tool(
+            "send_wire",
+            {"amount": 48000},
+            execute,
+            tool_call_id="call-1",
+            snapshot={"envelope": envelope},
+        )
+
+    assert asyncio.run(go()).value == "sent"
+    assert [
+        (r["body"]["sessionId"], r["body"]["userId"], r["body"]["userRoles"])
+        for r in verify.requests
+    ] == [("s-env", "u-env", ["administrator", "support"])] * 2
+
+
+def test_the_runs_roles_never_go_to_another_person_the_envelope_names(mem, verify):
+    """A host that builds its own snapshot inside a run: the policy sees both."""
+    _configure(verify)
+    policy = DarkhuntPolicy()
+
+    def ask(user):
+        snapshot = {"envelope": {"user": user}, "tool_call": {"name": "send_wire", "id": "c"}}
+        return policy.evaluate(
+            {"input": {"intervention_point": "pre_tool_call", "snapshot": snapshot}}
+        )
+
+    def all_of_them():
+        for user in (
+            {"id": "u-other"},
+            {"id": "u-other", "roles": ["support"]},
+            {"id": "u1"},
+            {"id": "u1", "roles": []},
+            {},
+        ):
+            ask(user)
+
+    _run(mem, all_of_them, user_id="u1", user_roles=["administrator"])
+    assert [(r["body"]["userId"], r["body"].get("userRoles")) for r in verify.requests] == [
+        ("u-other", None),
+        ("u-other", ["support"]),
+        ("u1", ["administrator"]),
+        ("u1", None),
+        ("u1", ["administrator"]),
+    ]
+
+
+def test_a_deny_that_asks_for_approval_says_so(mem, verify, control):
+    _configure(verify)
+    verify.require_approval("TOOL_CALL", "get_holdings")
+    calls: list = []
+    tool = _tool(control, calls)
+
+    async def go():
+        with _trace(mem).activate():
+            return (
+                tool(None, "HH-1"),
+                await check_tool_point(
+                    control, "pre_tool_call", "get_holdings", {"household_id": "HH-1"}
+                ),
+            )
+
+    out, hook = asyncio.run(go())
+    assert calls == []
+    said = (
+        "Blocked by Darkhunt: Refunds need approval. It needs approval. "
+        "The get_holdings tool was not run."
+    )
+    assert out == said and hook == said
+    checks = mem.by_name("darkhunt.guard.tool_call")
+    assert [c.attributes[META + "guard.requires_approval"] for c in checks] == [True, True]
+
+
+def test_an_outright_deny_beside_it_does_not_ask_for_approval(mem, verify, control):
+    _configure(verify)
+    verify.require_approval("TOOL_CALL", "get_holdings", also_denied=True)
+    out = _run(mem, lambda: _tool(control, [])(None, "HH-1"))
+    assert out == "Blocked by Darkhunt: Refunds need approval. The get_holdings tool was not run."

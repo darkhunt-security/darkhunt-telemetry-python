@@ -12,7 +12,7 @@ from typing import Any, Dict, Optional, Tuple
 import requests
 
 from .config import GuardConfig
-from .verdict import RuleMatch, Verdict
+from .verdict import ExceptedRule, RuleMatch, Verdict
 
 
 def _rules(raw: Any) -> Tuple[RuleMatch, ...]:
@@ -24,6 +24,24 @@ def _rules(raw: Any) -> Tuple[RuleMatch, ...]:
                     rule_id=str(r.get("ruleId", "")),
                     rule_name=str(r.get("ruleName", "")),
                     action=str(r.get("action", "")),
+                    requires_approval=r.get("requiresApproval") is True,
+                )
+            )
+    return tuple(out)
+
+
+def _excepted(raw: Any) -> Tuple[ExceptedRule, ...]:
+    out = []
+    for r in raw or ():
+        if isinstance(r, dict):
+            expires_at = r.get("expiresAt")
+            out.append(
+                ExceptedRule(
+                    rule_id=str(r.get("ruleId", "")),
+                    rule_name=str(r.get("ruleName", "")),
+                    exception_rule_id=str(r.get("exceptionRuleId", "")),
+                    exception_rule_name=str(r.get("exceptionRuleName", "")),
+                    expires_at=str(expires_at) if expires_at else None,
                 )
             )
     return tuple(out)
@@ -82,6 +100,7 @@ class VerifyClient:
             decision=decision,
             matched_rules=_rules(data.get("matchedRules")),
             observed_rules=_rules(data.get("observedRules")),
+            excepted_rules=_excepted(data.get("exceptedRules")),
             failed=bool(data.get("failed")),
             latency_ms=(time.perf_counter() - start) * 1000,
             session_id=body.get("sessionId"),
