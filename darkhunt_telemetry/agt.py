@@ -143,6 +143,11 @@ class DarkhuntPolicy:
             tool["result"] = _capped(snapshot.get("tool_result"), cfg.max_result_bytes)
         session = (envelope.get("session") or {}).get("id") or getattr(trace, "session_id", None)
         user = envelope.get("user") or {}
+        # Roles belong to a person: the run's are used only for the person the run
+        # names, and roles the envelope gives, even none, are that person's.
+        roles = user.get("roles")
+        if roles is None and user.get("id") in (None, getattr(trace, "user_id", None)):
+            roles = getattr(trace, "user_roles", None)
         body = {
             "stage": stage,
             "workspaceId": getattr(trace, "workspace_id", None) or cfg.workspace_id,
@@ -150,7 +155,7 @@ class DarkhuntPolicy:
             "sessionId": session,
             "userId": user.get("id") or getattr(trace, "user_id", None),
             "userEmail": getattr(trace, "user_email", None),
-            "userRoles": _roles_to_send(user.get("roles") or getattr(trace, "user_roles", None)),
+            "userRoles": _roles_to_send(roles),
             "source": cfg.source
             or (envelope.get("agent") or {}).get("id")
             or getattr(trace, "agent", None)

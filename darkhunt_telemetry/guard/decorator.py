@@ -79,9 +79,16 @@ _MAX_ROLE_LENGTH = 64
 
 
 def _sendable(role: Any) -> bool:
+    if not isinstance(role, str):
+        return False
     # Length in UTF-16 units, as the TypeScript SDK counts it, so both SDKs send
     # the same roles. It is never more lenient than counting characters.
-    return isinstance(role, str) and 0 < len(role.encode("utf-16-le")) // 2 <= _MAX_ROLE_LENGTH
+    try:
+        units = len(role.encode("utf-16-le")) // 2
+    except UnicodeEncodeError:
+        # Half a surrogate pair, which is not text: leave it out, never fail the check.
+        return False
+    return 0 < units <= _MAX_ROLE_LENGTH
 
 
 def _roles_to_send(roles: Any) -> Optional[List[str]]:

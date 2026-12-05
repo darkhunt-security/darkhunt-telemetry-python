@@ -149,7 +149,8 @@ def test_roles_the_check_would_be_refused_for_are_left_out_with_a_warning(mem, v
     many = [f"role-{i}" for i in range(25)]
     # 33 characters outside the Basic Multilingual Plane are 66 UTF-16 units.
     too_long = ["x" * 65, "\U0001f511" * 33]
-    with _trace(mem, user_roles=["", *too_long, 7, *many]).activate():
+    # Half a surrogate pair cannot be encoded; it is left out like the others.
+    with _trace(mem, user_roles=["", *too_long, "\ud800", 7, *many]).activate():
         with pytest.warns(UserWarning, match="roles were not sent"):
             send_referral("p-1", to="x")
     assert verify.requests[0]["body"]["userRoles"] == many[:20]

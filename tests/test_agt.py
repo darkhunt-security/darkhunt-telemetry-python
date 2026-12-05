@@ -244,6 +244,37 @@ def test_the_person_in_the_snapshot_envelope_is_used_without_a_run(verify, contr
     ] == [("s-env", "u-env", ["administrator", "support"])] * 2
 
 
+def test_the_runs_roles_never_go_to_another_person_the_envelope_names(mem, verify):
+    """A host that builds its own snapshot inside a run: the policy sees both."""
+    _configure(verify)
+    policy = DarkhuntPolicy()
+
+    def ask(user):
+        snapshot = {"envelope": {"user": user}, "tool_call": {"name": "send_wire", "id": "c"}}
+        return policy.evaluate(
+            {"input": {"intervention_point": "pre_tool_call", "snapshot": snapshot}}
+        )
+
+    def all_of_them():
+        for user in (
+            {"id": "u-other"},
+            {"id": "u-other", "roles": ["support"]},
+            {"id": "u1"},
+            {"id": "u1", "roles": []},
+            {},
+        ):
+            ask(user)
+
+    _run(mem, all_of_them, user_id="u1", user_roles=["administrator"])
+    assert [(r["body"]["userId"], r["body"].get("userRoles")) for r in verify.requests] == [
+        ("u-other", None),
+        ("u-other", ["support"]),
+        ("u1", ["administrator"]),
+        ("u1", None),
+        ("u1", ["administrator"]),
+    ]
+
+
 def test_a_deny_that_asks_for_approval_says_so(mem, verify, control):
     _configure(verify)
     verify.require_approval("TOOL_CALL", "get_holdings")
