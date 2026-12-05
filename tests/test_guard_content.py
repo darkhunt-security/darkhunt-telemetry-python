@@ -71,6 +71,57 @@ def test_an_empty_message_list_is_still_sent(mem, verify):
     assert verify.requests[0]["body"]["messages"] == [] and v.decision == "ALLOW"
 
 
+def test_the_roles_the_run_names_are_sent_with_the_request_and_the_answer(mem, verify):
+    _configure(verify)
+
+    async def run():
+        with _trace(mem, user_roles=["administrator"]).activate():
+            check_input(REQUEST)
+            check_output("Done.")
+            await acheck_output("Done.")
+
+    asyncio.run(run())
+    with _trace(mem).activate():
+        check_input(REQUEST)
+    assert [(r["body"]["stage"], r["body"].get("userRoles")) for r in verify.requests] == [
+        ("INPUT", ["administrator"]),
+        ("OUTPUT", ["administrator"]),
+        ("OUTPUT", ["administrator"]),
+        ("INPUT", None),
+    ]
+
+
+def test_a_blocked_request_says_when_it_can_be_approved(mem, verify):
+    _configure(verify)
+    verify.require_approval("INPUT", "")
+    t = _trace(mem)
+    with t.activate():
+        v = check_input(REQUEST)
+    t.end()
+    assert v.blocked and v.requires_approval
+    assert refusal(v) == (
+        "Blocked by Darkhunt: Refunds need approval. The request was not processed. "
+        "It needs approval."
+    )
+    (check,) = mem.by_name("darkhunt.guard.input")
+    assert check.attributes[META + "guard.requires_approval"] is True
+
+
+def test_an_answer_an_approval_let_through_names_the_approval(mem, verify):
+    _configure(verify)
+    verify.approved("OUTPUT", "")
+    t = _trace(mem)
+    with t.activate():
+        v = check_output("Refund sent.")
+    t.end()
+    assert not v.blocked and not v.requires_approval
+    assert [(r.rule_name, r.exception_rule_name) for r in v.excepted_rules] == [
+        ("Refunds need approval", "Maria approved")
+    ]
+    (check,) = mem.by_name("darkhunt.guard.output")
+    assert check.attributes[META + "guard.approved_by"] == '["Maria approved"]'
+
+
 def test_the_answer_is_sent_as_an_assistant_message(mem, verify):
     _configure(verify)
     with _trace(mem).activate():

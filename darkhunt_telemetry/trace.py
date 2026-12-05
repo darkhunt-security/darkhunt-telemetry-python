@@ -46,6 +46,13 @@ def _to_handoff_contexts(
     return out
 
 
+def _to_roles(roles: Optional[Sequence[str]]) -> Optional[List[str]]:
+    if roles is None:
+        return None
+    # One role given as a bare string is one role, not its letters.
+    return [roles] if isinstance(roles, str) else list(roles)
+
+
 class Trace(ActiveChildHost):
     def __init__(
         self,
@@ -59,6 +66,7 @@ class Trace(ActiveChildHost):
         session_id: Optional[str] = None,
         user_id: Optional[str] = None,
         user_email: Optional[str] = None,
+        user_roles: Optional[Sequence[str]] = None,
         tags: Optional[Sequence[str]] = None,
         metadata: Optional[Metadata] = None,
         release: Optional[str] = None,
@@ -81,6 +89,7 @@ class Trace(ActiveChildHost):
         self._session_id = session_id
         self._user_id = user_id
         self._user_email = user_email
+        self._user_roles = _to_roles(user_roles)
         self._tags = list(tags) if tags else None
         self._metadata = metadata
         self._release = release
@@ -184,6 +193,13 @@ class Trace(ActiveChildHost):
         return self._user_email
 
     @property
+    def user_roles(self) -> Optional[List[str]]:
+        """The roles your application says the person has, such as
+        ``administrator``. Sent with guard checks, where a rule's condition can
+        read them; not recorded on spans."""
+        return self._user_roles
+
+    @property
     def agent(self) -> Optional[str]:
         """Logical agent owning this trace — the topology node identity."""
         return self._agent
@@ -200,6 +216,7 @@ class Trace(ActiveChildHost):
         session_id: Optional[str] = None,
         user_id: Optional[str] = None,
         user_email: Optional[str] = None,
+        user_roles: Optional[Sequence[str]] = None,
         tags: Optional[Sequence[str]] = None,
         metadata: Optional[Metadata] = None,
         release: Optional[str] = None,
@@ -223,6 +240,8 @@ class Trace(ActiveChildHost):
             self._user_id = user_id
         if user_email is not None:
             self._user_email = user_email
+        if user_roles is not None:
+            self._user_roles = _to_roles(user_roles)
         if tags is not None:
             self._tags = list(tags)
         if metadata is not None:

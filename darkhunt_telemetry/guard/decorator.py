@@ -34,7 +34,7 @@ import uuid
 import warnings
 from contextlib import contextmanager
 from dataclasses import replace
-from typing import Any, Callable, Dict, Iterator, Optional, Tuple, Union
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, Union
 
 from .._current import current_observation
 from ..serialization import safe_json_dumps
@@ -73,6 +73,37 @@ def _capped(value: Any, limit: int) -> Any:
     return {"truncated": True, "bytes": len(encoded.encode("utf-8")), "head": head}
 
 
+# What /verify accepts: more roles, or a longer one, and it refuses the whole check.
+_MAX_ROLES = 20
+_MAX_ROLE_LENGTH = 64
+
+
+def _sendable(role: Any) -> bool:
+    # Length in UTF-16 units, as the TypeScript SDK counts it, so both SDKs send
+    # the same roles. It is never more lenient than counting characters.
+    return isinstance(role, str) and 0 < len(role.encode("utf-16-le")) // 2 <= _MAX_ROLE_LENGTH
+
+
+def _roles_to_send(roles: Any) -> Optional[List[str]]:
+    """The person's roles as ``/verify`` takes them, or ``None`` when there are
+    none to send."""
+    if not roles:
+        return None
+    # Not always a list: one role may arrive as a bare string, and an AGT snapshot
+    # holds whatever the host put in it.
+    given = list(roles) if isinstance(roles, (list, tuple, set, frozenset)) else [roles]
+    sendable = [r for r in given if _sendable(r)]
+    usable = list(dict.fromkeys(sendable))
+    if len(sendable) != len(given) or len(usable) > _MAX_ROLES:
+        _warn_once(
+            "roles",
+            "darkhunt guard: some of the person's roles were not sent: a check carries at "
+            f"most {_MAX_ROLES} roles of 1 to {_MAX_ROLE_LENGTH} characters. Rules that read "
+            "roles may decide differently.",
+        )
+    return usable[:_MAX_ROLES] or None
+
+
 def _trace_of(host: Any) -> Any:
     if host is None:
         return None
@@ -104,6 +135,13 @@ def record_verdict(g: Any, span: Any, v: Verdict) -> None:
         meta["guard.matched_rules"] = [r.rule_name for r in v.matched_rules]
     if v.observed_rules:
         meta["guard.observed_rules"] = [r.rule_name for r in v.observed_rules]
+    if v.requires_approval:
+        meta["guard.requires_approval"] = True
+    if v.excepted_rules:
+        meta["guard.excepted_rules"] = [r.rule_name for r in v.excepted_rules]
+        meta["guard.approved_by"] = list(
+            dict.fromkeys(r.exception_rule_name for r in v.excepted_rules)
+        )
     if v.failed:
         meta["guard.failed"] = True
     if v.error:
@@ -214,6 +252,7 @@ class _Guarded:
             "sessionId": getattr(trace, "session_id", None),
             "userId": getattr(trace, "user_id", None),
             "userEmail": getattr(trace, "user_email", None),
+            "userRoles": _roles_to_send(getattr(trace, "user_roles", None)),
             "source": cfg.source or getattr(trace, "agent", None) or _service_name(trace),
             "tool": tool,
         }

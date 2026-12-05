@@ -399,6 +399,11 @@ def send_referral(to: str, subject: str, message: str) -> dict: ...
   so each check carries the run's `session_id`, `user_id` and routing.
   `activate()` makes the trace current without ending it. Outside a trace the
   checks still run, but with no session, and the SDK warns once.
+* **Name the person's roles when rules read them.** Pass
+  `user_roles=["administrator"]` to `dh.trace(...)` or `trace.update(...)`, next
+  to `user_id`. Every check of that run carries them; they are not recorded on
+  spans. A rule written for a role reads a run that names none as a person
+  without it.
 * **Reuse an existing tool span.** If the code already opens a tool span for the
   call (`start_active_span(name, observation_type="tool", tool_name=name)`), the
   guard puts its `guardrail` spans under it instead of opening a second one.
@@ -412,6 +417,10 @@ def send_referral(to: str, subject: str, message: str) -> dict: ...
 | **Code** that can't continue | `"raise"`: `DarkhuntBlocked` | fail loudly rather than run on a refusal string |
 
 Never let a refusal *string* flow into code that expects a list or dict.
+
+A rule can also deny a call until somebody approves it. `verdict.requires_approval`
+is then true and the default refusal ends with "It needs approval." To hand such
+a call to whoever approves, give `on_deny` a callable that reads it.
 
 ### Rollout and verification
 

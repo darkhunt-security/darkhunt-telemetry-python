@@ -44,6 +44,7 @@ from .guard.decorator import (
     _capped,
     _client,
     _json_safe,
+    _roles_to_send,
     _service_name,
     _trace_of,
     _warn_once,
@@ -75,7 +76,9 @@ def _acs_verdict(v: Verdict) -> Dict[str, Any]:
     rule = v.matched_rules[0] if v.matched_rules else None
     if v.blocked:
         code = f"darkhunt:{rule.rule_id}" if rule else "darkhunt:unavailable"
-        return {"decision": "deny", "reason": code, "message": v.reason}
+        # AGT hands on only the reason and the message, so the message says it.
+        message = f"{v.reason}. It needs approval" if v.requires_approval else v.reason
+        return {"decision": "deny", "reason": code, "message": message}
     if v.denied:
         return {
             "decision": "warn",
@@ -139,13 +142,15 @@ class DarkhuntPolicy:
         if stage == "TOOL_RESULT":
             tool["result"] = _capped(snapshot.get("tool_result"), cfg.max_result_bytes)
         session = (envelope.get("session") or {}).get("id") or getattr(trace, "session_id", None)
+        user = envelope.get("user") or {}
         body = {
             "stage": stage,
             "workspaceId": getattr(trace, "workspace_id", None) or cfg.workspace_id,
             "applicationId": getattr(trace, "application_id", None) or cfg.application_id,
             "sessionId": session,
-            "userId": (envelope.get("user") or {}).get("id") or getattr(trace, "user_id", None),
+            "userId": user.get("id") or getattr(trace, "user_id", None),
             "userEmail": getattr(trace, "user_email", None),
+            "userRoles": _roles_to_send(user.get("roles") or getattr(trace, "user_roles", None)),
             "source": cfg.source
             or (envelope.get("agent") or {}).get("id")
             or getattr(trace, "agent", None)

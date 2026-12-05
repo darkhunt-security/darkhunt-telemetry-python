@@ -26,7 +26,15 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
 from .._current import current_observation
 from .config import GuardConfig, get_config
-from .decorator import _client, _service_name, _trace_of, _warn_once, blocks, record_verdict
+from .decorator import (
+    _client,
+    _roles_to_send,
+    _service_name,
+    _trace_of,
+    _warn_once,
+    blocks,
+    record_verdict,
+)
 from .verdict import Verdict, refusal
 
 Content = Union[str, Sequence[Dict[str, str]]]
@@ -72,6 +80,7 @@ def _check(
         "sessionId": getattr(trace, "session_id", None) or session_id,
         "userId": getattr(trace, "user_id", None),
         "userEmail": getattr(trace, "user_email", None),
+        "userRoles": _roles_to_send(getattr(trace, "user_roles", None)),
         "source": cfg.source or getattr(trace, "agent", None) or _service_name(trace),
     }
     body = {k: v for k, v in body.items() if v}
