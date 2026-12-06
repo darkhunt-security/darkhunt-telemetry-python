@@ -456,6 +456,10 @@ def test_checks_are_recorded_under_a_tool_span(mem, verify):
     assert tool.attributes[ATTR.OBSERVATION_LEVEL] == "WARNING"
     assert tool.attributes[META + "guard.blocked_at"] == "TOOL_CALL"
     assert tool.attributes[META + "guard.executed"] is False
+    # The check says where it is recorded: its trace, and its own span.
+    body = verify.requests[0]["body"]
+    assert body["traceId"] == format(check.context.trace_id, "032x")
+    assert body["spanId"] == format(check.context.span_id, "016x")
 
 
 def test_an_existing_span_for_the_same_tool_is_reused(mem, verify):
@@ -479,6 +483,7 @@ def test_outside_a_trace_checks_still_run_on_configured_routing(verify):
     body = verify.requests[0]["body"]
     assert verify.requests[0]["path"] == "/api/t/t9/verify"
     assert body["applicationId"] == "app9" and "sessionId" not in body
+    assert "traceId" not in body and "spanId" not in body
 
 
 # --- context ---

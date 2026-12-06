@@ -44,6 +44,7 @@ from .guard.decorator import (
     _capped,
     _client,
     _json_safe,
+    _place_of,
     _roles_to_send,
     _service_name,
     _trace_of,
@@ -164,14 +165,20 @@ class DarkhuntPolicy:
         }
         body = {k: v for k, v in body.items() if v}
         tenant = envelope.get("tenant") or getattr(trace, "tenant_id", None) or cfg.tenant_id
+        # Opened before the check is made, so the check can say where it is recorded.
+        g = (
+            host.span(f"darkhunt.guard.{stage.lower()}", observation_type="guardrail")
+            if host is not None
+            else None
+        )
+        body.update(_place_of(g))
         if not tenant:
             v = Verdict(tool=name, stage=stage, decision=None, error="no tenant configured")
         else:
             timeout = cfg.call_timeout_s if stage == "TOOL_CALL" else cfg.result_timeout_s
             v = _client.verify(cfg, tenant_id=tenant, body=body, timeout_s=timeout)
         v = replace(v, mode=cfg.mode, blocked=_blocks(cfg, v), session_id=session)
-        if host is not None:
-            g = host.span(f"darkhunt.guard.{stage.lower()}", observation_type="guardrail")
+        if g is not None:
             record_verdict(g, host, v)
         if cfg.on_verdict is not None:
             try:

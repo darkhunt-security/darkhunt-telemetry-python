@@ -81,6 +81,12 @@ def test_an_allowed_call_is_checked_before_and_after_with_the_runs_session(mem, 
     assert pre["tool"]["arguments"] == {"household_id": "HH-1"}  # ctx left out
     assert post["tool"]["result"] == {"household": "HH-1", "positions": 3}
     assert pre["tool"]["callId"] == post["tool"]["callId"]
+    # Each check says where it is recorded: its trace, and its own span.
+    (before,) = mem.by_name("darkhunt.guard.tool_call")
+    (after,) = mem.by_name("darkhunt.guard.tool_result")
+    assert pre["traceId"] == post["traceId"] == format(before.context.trace_id, "032x")
+    assert pre["spanId"] == format(before.context.span_id, "016x")
+    assert post["spanId"] == format(after.context.span_id, "016x")
 
 
 def test_a_deny_before_the_call_means_the_tool_never_runs(mem, verify, control):

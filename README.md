@@ -384,7 +384,9 @@ with trace.activate():  # the run the checks belong to (session, user, routing)
 
 It wraps the function itself, so it works with any framework (or none), sync or
 async. Each check is recorded as a `guardrail` span under the tool's span, and
-reuses the tool span when you already opened one for the same tool.
+reuses the tool span when you already opened one for the same tool. The request
+carries that span's id and its trace id, so the rule event in Darkhunt points at
+its place in the trace.
 
 **What the caller gets on a block (`on_deny`):**
 

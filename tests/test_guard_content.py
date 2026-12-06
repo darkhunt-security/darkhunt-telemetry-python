@@ -47,6 +47,9 @@ def test_the_request_is_sent_as_a_user_message_with_the_runs_identity(mem, verif
     assert body["messages"] == [{"role": "user", "content": REQUEST}]
     assert body["applicationId"] == "app1" and body["sessionId"] == "task-9"
     assert body["source"] == "gateway"
+    (check,) = mem.by_name("darkhunt.guard.input")
+    assert body["traceId"] == format(check.context.trace_id, "032x")
+    assert body["spanId"] == format(check.context.span_id, "016x")
 
 
 def test_a_session_can_be_given_when_there_is_no_trace(verify):

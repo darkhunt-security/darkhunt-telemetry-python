@@ -26,6 +26,10 @@ published patch.
   - **On a block** (`on_deny`): return a refusal string, raise
     `DarkhuntBlocked`, or call your own function.
   - **Recording:** each check is a `guardrail` span under the tool's span.
+  - **Where it happened:** a recorded check sends its trace id and the id of its
+    `guardrail` span (`traceId`, `spanId`) with the request, so Darkhunt can tie the
+    rule event to its place in the trace. `check_input`, `check_output` and the AGT
+    plug-in do the same. A check made outside a run sends neither.
   - **Configuration:** `configure_guard()` or `DARKHUNT_GUARD_*`.
 - **Roles and approval in guard checks.**
   - **Roles:** `user_roles` on a trace (`dh.trace(..., user_roles=["administrator"])`,
