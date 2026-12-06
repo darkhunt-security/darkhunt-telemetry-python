@@ -28,6 +28,7 @@ from .._current import current_observation
 from .config import GuardConfig, get_config
 from .decorator import (
     _client,
+    _place_of,
     _roles_to_send,
     _service_name,
     _trace_of,
@@ -91,6 +92,7 @@ def _check(
         if host is not None
         else None
     )
+    body.update(_place_of(g))
     if not tenant:
         _warn_once(
             "no-tenant", "darkhunt guard: no tenant id (DARKHUNT_TENANT_ID); checks are skipped"

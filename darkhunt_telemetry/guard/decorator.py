@@ -91,6 +91,21 @@ def _sendable(role: Any) -> bool:
     return 0 < units <= _MAX_ROLE_LENGTH
 
 
+def _place_of(g: Any) -> Dict[str, str]:
+    """Where a check is recorded, as ``/verify`` takes it: the trace, and the
+    check's own ``guardrail`` span. Darkhunt keeps them with the decision, which
+    is what ties a rule event to its place in the trace. Empty for a check that
+    is not recorded."""
+    otel = getattr(g, "otel_span", None)
+    recorded = otel.get_span_context() if otel is not None else None
+    if recorded is None or not recorded.is_valid:
+        return {}
+    return {
+        "traceId": format(recorded.trace_id, "032x"),
+        "spanId": format(recorded.span_id, "016x"),
+    }
+
+
 def _roles_to_send(roles: Any) -> Optional[List[str]]:
     """The person's roles as ``/verify`` takes them, or ``None`` when there are
     none to send."""
@@ -288,6 +303,7 @@ class _Guarded:
             if span is not None
             else None
         )
+        body.update(_place_of(g))
         if not tenant:
             _warn_once(
                 "no-tenant", "darkhunt guard: no tenant id (DARKHUNT_TENANT_ID); checks are skipped"
