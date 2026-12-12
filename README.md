@@ -348,6 +348,52 @@ the interceptor relocates it to the header and strips it before the child sees
 it. **Never instrument workflow code** (deterministic sandbox) — telemetry lives
 in activities.
 
+### One run recorded by several processes
+
+A run is normally one `dh.trace(...)`, held by the process that opened it until it
+ends. A run whose steps are spread over several processes has no such process: a
+Temporal workflow's activities land on whichever worker is free, and a span cannot
+be handed from one to another. If each opens a trace of its own, one run is
+recorded as several.
+
+So give the run its token **before** anything is recorded, and hand it to everyone:
+
+```python
+import uuid
+from darkhunt_telemetry import trace_token
+
+# 1. Whatever starts the run makes its token. `within` is the upstream it answers,
+#    if any. In a Temporal workflow pass workflow.uuid4(), which replays to the
+#    same value.
+token = trace_token(uuid.uuid4(), upstream_token)
+
+# 2. Each process records its steps under the token. Nothing is held open:
+#    there is no span for the run here, and end() does nothing.
+run = dh.join_trace(token, name="conversation", session_id=sid, user_id=uid)
+run.generation("model call", model=model).end(output_messages=out, usage=usage)
+
+# 3. Whoever knows when the run began and ended records the run itself, once.
+dh.trace(
+    "conversation",
+    token=token,
+    session_id=sid,
+    user_id=uid,
+    handoff_from=[upstream_token],  # nests under it: the token was made within its trace
+    start_time=began,
+).end()
+```
+
+Every step is then a child of the one run span, whichever process recorded it and
+in whichever order they were sent.
+
+- Pass `name`, `session_id`, `user_id` and the routing fields the same to every
+  `join_trace` and to the `trace` that closes the run: each step carries what its
+  own process said.
+- Record the run itself **exactly once**. Until it is, its steps have a parent that
+  was not sent yet; a run that is never closed leaves them without one.
+- `trace_token` only computes: the same seed gives the same token, so a retry names
+  the same run.
+
 ### Why the topology may show separate nodes (and that's correct)
 
 Darkhunt draws edges from the cross-service `parentSpanId` chain. Services that

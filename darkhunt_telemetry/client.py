@@ -11,13 +11,14 @@ from __future__ import annotations
 import atexit
 import os
 import warnings
-from typing import Any, Callable, Optional, Sequence, Set
+from typing import Any, Callable, Optional, Sequence, Set, TypedDict
 
 from opentelemetry.sdk.resources import SERVICE_NAME, SERVICE_VERSION, Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.trace import Tracer
 
+from ._ids import TokenIdGenerator
 from ._version import __version__ as LIB_VERSION
 from .exporter import DarkhuntSpanExporter, ExporterStats, TelemetryEvent
 from .otel_globals import register_otel_context_globals
@@ -208,6 +209,7 @@ class DarkhuntTelemetry:
         input: Any = None,
         output: Any = None,
         start_time: Optional[float] = None,
+        token: Optional[str] = None,
     ) -> Trace:
         """Open a new trace. Routing fields merge ``per-call > constructor
         default > env``; raises :class:`ValueError` if tenant/workspace/application
@@ -246,44 +248,29 @@ class DarkhuntTelemetry:
 
         Leave unset for a single-agent process and configure ``service_name`` on the
         client instead.
+
+        ``token`` opens the trace with a token made beforehand by
+        :func:`~darkhunt_telemetry.trace_token`, for a run that several processes
+        record: the steps they recorded under the token with :meth:`join_trace` are
+        this trace's children. Raises :class:`ValueError` if it is not a token.
         """
-        merged_tenant = tenant_id if tenant_id is not None else self._tenant_id
-        merged_workspace = workspace_id if workspace_id is not None else self._workspace_id
-        merged_application = application_id if application_id is not None else self._application_id
-        merged_assessment = (
-            assessment_run_id if assessment_run_id is not None else self._assessment_run_id
-        )
-        merged_release = release if release is not None else self._release
-        merged_environment = environment if environment is not None else self._environment
-
-        _require_field(merged_tenant, "tenant_id", "DARKHUNT_TENANT_ID")
-        _require_field(merged_workspace, "workspace_id", "DARKHUNT_WORKSPACE_ID")
-        _require_field(merged_application, "application_id", "DARKHUNT_APPLICATION_ID")
-        # assessment_run_id is optional — used internally by Darkhunt assessment
-        # workflows. Production tracing does not need to set it.
-
-        if self._enabled and self._tracer is not None:
-            tracer = self._tracer
-        else:
-            from opentelemetry import trace as trace_api
-
-            tracer = trace_api.get_tracer(LIB_NAME, LIB_VERSION)
-
         return Trace(
-            tracer,
+            self._tracer_in_use(),
             name=name,
-            tenant_id=merged_tenant,
-            workspace_id=merged_workspace,
-            application_id=merged_application,
-            assessment_run_id=merged_assessment,
+            **self._with_defaults(
+                tenant_id=tenant_id,
+                workspace_id=workspace_id,
+                application_id=application_id,
+                assessment_run_id=assessment_run_id,
+                release=release,
+                environment=environment,
+            ),
             session_id=session_id,
             user_id=user_id,
             user_email=user_email,
             user_roles=user_roles,
             tags=tags,
             metadata=metadata,
-            release=merged_release,
-            environment=merged_environment,
             agent=agent,
             links=links,
             handoff_from=handoff_from,
@@ -291,7 +278,100 @@ class DarkhuntTelemetry:
             input=input,
             output=output,
             start_time=start_time,
+            token=token,
         )
+
+    def join_trace(
+        self,
+        token: str,
+        *,
+        name: Optional[str] = None,
+        tenant_id: Optional[str] = None,
+        workspace_id: Optional[str] = None,
+        application_id: Optional[str] = None,
+        assessment_run_id: Optional[str] = None,
+        session_id: Optional[str] = None,
+        user_id: Optional[str] = None,
+        user_email: Optional[str] = None,
+        user_roles: Optional[Sequence[str]] = None,
+        tags: Optional[Sequence[str]] = None,
+        metadata: Optional[dict] = None,
+        release: Optional[str] = None,
+        environment: Optional[str] = None,
+        agent: Optional[str] = None,
+    ) -> Trace:
+        """A share of a run that several processes record, known by a token made
+        with :func:`~darkhunt_telemetry.trace_token` before any of them began.
+
+        What is recorded on the returned trace hangs under the token, and nothing
+        is recorded for the trace itself: ``end()`` does nothing, so the process
+        holds nothing open between two steps and can stop at any moment. Whoever
+        knows when the run began and ended records the trace, with
+        ``trace(token=token)``.
+
+        Pass who and what the run is for (``session_id``, ``user_id``, the routing
+        fields) the same in every process: each step carries what its own process
+        said. Routing fields merge as in :meth:`trace`; raises :class:`ValueError`
+        if one is missing, or if ``token`` is not a token.
+        """
+        return Trace.join(
+            self._tracer_in_use(),
+            token,
+            name=name,
+            **self._with_defaults(
+                tenant_id=tenant_id,
+                workspace_id=workspace_id,
+                application_id=application_id,
+                assessment_run_id=assessment_run_id,
+                release=release,
+                environment=environment,
+            ),
+            session_id=session_id,
+            user_id=user_id,
+            user_email=user_email,
+            user_roles=user_roles,
+            tags=tags,
+            metadata=metadata,
+            agent=agent,
+        )
+
+    def _tracer_in_use(self) -> Tracer:
+        if self._enabled and self._tracer is not None:
+            return self._tracer
+        from opentelemetry import trace as trace_api
+
+        return trace_api.get_tracer(LIB_NAME, LIB_VERSION)
+
+    def _with_defaults(
+        self,
+        *,
+        tenant_id: Optional[str],
+        workspace_id: Optional[str],
+        application_id: Optional[str],
+        assessment_run_id: Optional[str],
+        release: Optional[str],
+        environment: Optional[str],
+    ) -> "_Routing":
+        """The routing fields with this client's defaults behind them. Raises
+        :class:`ValueError` when tenant, workspace or application is missing."""
+        merged: _Routing = {
+            "tenant_id": tenant_id if tenant_id is not None else self._tenant_id,
+            "workspace_id": workspace_id if workspace_id is not None else self._workspace_id,
+            "application_id": (
+                application_id if application_id is not None else self._application_id
+            ),
+            # Optional: used internally by Darkhunt assessment workflows. Production
+            # tracing does not need to set it.
+            "assessment_run_id": (
+                assessment_run_id if assessment_run_id is not None else self._assessment_run_id
+            ),
+            "release": release if release is not None else self._release,
+            "environment": environment if environment is not None else self._environment,
+        }
+        _require_field(merged["tenant_id"], "tenant_id", "DARKHUNT_TENANT_ID")
+        _require_field(merged["workspace_id"], "workspace_id", "DARKHUNT_WORKSPACE_ID")
+        _require_field(merged["application_id"], "application_id", "DARKHUNT_APPLICATION_ID")
+        return merged
 
     def flush(self) -> bool:
         """Force-flush pending spans. Safe to call any time.
@@ -347,7 +427,11 @@ class DarkhuntTelemetry:
         self._exporter = exporter
         # Manage teardown ourselves via the shared atexit handler (mirrors the TS
         # single shared beforeExit handler), so disable the provider's own.
-        self._provider = TracerProvider(resource=resource, shutdown_on_exit=False)
+        # The id generator lets a trace be opened with the token it was given
+        # beforehand (_ids.py).
+        self._provider = TracerProvider(
+            resource=resource, shutdown_on_exit=False, id_generator=TokenIdGenerator()
+        )
         self._provider.add_span_processor(
             BatchSpanProcessor(
                 exporter,
@@ -356,6 +440,17 @@ class DarkhuntTelemetry:
             )
         )
         self._tracer = self._provider.get_tracer(LIB_NAME, LIB_VERSION)
+
+
+class _Routing(TypedDict):
+    """What a trace takes from its client when the call leaves it out."""
+
+    tenant_id: Optional[str]
+    workspace_id: Optional[str]
+    application_id: Optional[str]
+    assessment_run_id: Optional[str]
+    release: Optional[str]
+    environment: Optional[str]
 
 
 def _require_field(value: Optional[str], option_name: str, env_var: str) -> None:

@@ -13,6 +13,7 @@ side::
 
 from __future__ import annotations
 
+from .._token import trace_token
 from .handoff_header import HANDOFF_HEADER, HANDOFF_META, child_args
 from .interceptors import HandoffHeaderWarning, HandoffInterceptor, current_handoff
 
@@ -21,6 +22,7 @@ __all__ = [
     "HandoffHeaderWarning",
     "current_handoff",
     "child_args",
+    "trace_token",
     "HANDOFF_HEADER",
     "HANDOFF_META",
 ]

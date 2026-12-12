@@ -5,18 +5,27 @@ root span carrying the routing fields (tenant / workspace / application) and is
 the factory for the generations / spans / events beneath it. Multi-agent handoff
 edges are expressed via ``handoff_from`` (which both nests the root under its
 caller and records an ``agent_handoff`` link) and :meth:`handoff_token`.
+
+A run that several processes record has no process to own that root span. Each
+holds a *share* of the trace (:meth:`Trace.join`): what it records hangs under the
+run's token, and the span itself is recorded by whoever opens the trace with that
+token.
 """
 
 from __future__ import annotations
 
+import warnings
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Iterator, List, Literal, Optional, Sequence, Type, Union
 
 from opentelemetry import context as context_api
 from opentelemetry import trace as trace_api
 from opentelemetry.context import Context
+from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags
 
 from ._current import use_observation
+from ._ids import start_span_as
+from ._token import TokenIds, token_ids
 from .attributes import ATTR
 from .span import (
     ActiveChildHost,
@@ -44,6 +53,16 @@ def _to_handoff_contexts(
         if ctx is not None:
             out.append(ctx)
     return out
+
+
+def _ids_of(token: HandoffToken) -> TokenIds:
+    """What a trace's token says. A token that says nothing is the caller's mistake."""
+    ids = token_ids(token)
+    if ids is None:
+        raise ValueError(
+            "DarkhuntTelemetry: `token` is not the token of a trace. Make one with trace_token()."
+        )
+    return ids
 
 
 def _to_roles(roles: Optional[Sequence[str]]) -> Optional[List[str]]:
@@ -78,7 +97,26 @@ class Trace(ActiveChildHost):
         input: Any = None,
         output: Any = None,
         start_time: Optional[float] = None,
+        token: Optional[HandoffToken] = None,
+        _joined: bool = False,
     ) -> None:
+        """``token`` is the token this trace is known by, made with
+        :func:`~darkhunt_telemetry.trace_token` before the trace is recorded:
+        :meth:`handoff_token` returns it.
+
+        It is for a run that several processes record. Each records its steps under
+        the token with ``DarkhuntTelemetry.join_trace``, and none of them holds the
+        trace while the others work. The one that knows when the run began and ended
+        records the trace itself, with this, a ``start_time`` and ``end()``: the steps
+        the others recorded are then its children, whichever was sent first.
+
+        The trace is in the token's trace. Its root nests under ``handoff_from[0]``
+        when that is in the same trace, as it is for a token made ``within`` it. An
+        upstream in another trace stays an ``agent_handoff`` link and is not the
+        parent.
+
+        ``_joined`` is internal: use :meth:`Trace.join`.
+        """
         self._tracer_obj = tracer
         self._name = name
         # Routing fields are validated upstream by DarkhuntTelemetry.trace().
@@ -101,6 +139,29 @@ class Trace(ActiveChildHost):
 
         from .span import _to_nanos  # local import to avoid re-export churn
 
+        ids = _ids_of(token) if token is not None else None
+        self._root_span: Optional[trace_api.Span]
+        self._writer: Optional[AttributeWriter]
+        if _joined:
+            if ids is None:
+                raise ValueError("DarkhuntTelemetry: join_trace needs a `token`.")
+            # No span of its own: the trace's span is recorded by another process.
+            # What is recorded here hangs under the span the token names.
+            self._root_span = None
+            self._writer = None
+            self._root_context = trace_api.set_span_in_context(
+                NonRecordingSpan(
+                    SpanContext(
+                        trace_id=int(ids.trace_id, 16),
+                        span_id=int(ids.span_id, 16),
+                        is_remote=True,
+                        trace_flags=TraceFlags(ids.trace_flags),
+                    )
+                ),
+                Context(),
+            )
+            return
+
         handoff_contexts = _to_handoff_contexts(handoff_from)
         root_links = to_otel_links(list(links or []) + handoff_contexts)
         # Auto-parent the root under handoff_from[0] (the first resolvable handoff
@@ -120,19 +181,94 @@ class Trace(ActiveChildHost):
         # Upstreams stay agent_handoff LINKS above — which is what topology
         # reconstruction resolves edges from — so only the cross-agent parentSpanId
         # chain is given up, not the edge.
+        #
+        # AND when a ``token`` names another trace than the parent's. A span is in
+        # its parent's trace, and the steps other processes recorded under the token
+        # are in the token's: nested under that parent, the root would leave them
+        # behind.
         if agent is not None:
             parent_context = Context()
         else:
             parent_context = handoff_contexts[0] if handoff_contexts else context_api.get_current()
-        self._root_span = tracer.start_span(
-            name or "trace",
-            context=parent_context,
-            links=root_links or None,
-            start_time=_to_nanos(start_time),
-        )
+        if ids is not None:
+            parent = trace_api.get_current_span(parent_context).get_span_context()
+            if not parent.is_valid or format(parent.trace_id, "032x") != ids.trace_id:
+                parent_context = Context()
+        if ids is None:
+            self._root_span = tracer.start_span(
+                name or "trace",
+                context=parent_context,
+                links=root_links or None,
+                start_time=_to_nanos(start_time),
+            )
+        else:
+            self._root_span = start_span_as(
+                tracer,
+                ids,
+                name or "trace",
+                context=parent_context,
+                links=root_links or None,
+                start_time=_to_nanos(start_time),
+            )
+            got = self._root_span.get_span_context()
+            if self._root_span.is_recording() and format(got.span_id, "016x") != ids.span_id:
+                # A tracer that is not this SDK's: what was recorded under the token
+                # by others is not under this span.
+                warnings.warn(
+                    "darkhunt-telemetry: this tracer does not take a trace's token; it is ignored",
+                    stacklevel=2,
+                )
         self._root_context = trace_api.set_span_in_context(self._root_span, parent_context)
         self._writer = AttributeWriter(self._root_span)
         self._apply_trace_attrs()
+
+    @classmethod
+    def join(
+        cls,
+        tracer,
+        token: HandoffToken,
+        *,
+        name: Optional[str] = None,
+        tenant_id: Optional[str] = None,
+        workspace_id: Optional[str] = None,
+        application_id: Optional[str] = None,
+        assessment_run_id: Optional[str] = None,
+        session_id: Optional[str] = None,
+        user_id: Optional[str] = None,
+        user_email: Optional[str] = None,
+        user_roles: Optional[Sequence[str]] = None,
+        tags: Optional[Sequence[str]] = None,
+        metadata: Optional[Metadata] = None,
+        release: Optional[str] = None,
+        environment: Optional[str] = None,
+        agent: Optional[str] = None,
+    ) -> "Trace":
+        """A share of a trace that another process records: see
+        ``DarkhuntTelemetry.join_trace``.
+
+        It takes who and what the run is for, which every step recorded here
+        carries. What only the trace's own span says, such as its input, its links
+        and when it began, belongs to the process that records the trace itself.
+        """
+        return cls(
+            tracer,
+            name=name,
+            tenant_id=tenant_id,
+            workspace_id=workspace_id,
+            application_id=application_id,
+            assessment_run_id=assessment_run_id,
+            session_id=session_id,
+            user_id=user_id,
+            user_email=user_email,
+            user_roles=user_roles,
+            tags=tags,
+            metadata=metadata,
+            release=release,
+            environment=environment,
+            agent=agent,
+            token=token,
+            _joined=True,
+        )
 
     # --- ActiveChildHost wiring ---
     @property
@@ -162,7 +298,9 @@ class Trace(ActiveChildHost):
         it to a downstream agent's ``handoff_from`` to record the handoff as an
         ``agent_handoff`` span link. The root span is always exported, so it
         resolves."""
-        return span_context_to_token(self._root_span.get_span_context())
+        return span_context_to_token(
+            trace_api.get_current_span(self._root_context).get_span_context()
+        )
 
     @property
     def tenant_id(self) -> str:
@@ -258,9 +396,12 @@ class Trace(ActiveChildHost):
         return self
 
     def end(self, end_time: Optional[float] = None) -> None:
+        """Ends the trace's span. A share of a trace recorded elsewhere has none
+        to end."""
         from .span import _to_nanos
 
-        self._root_span.end(end_time=_to_nanos(end_time))
+        if self._root_span is not None:
+            self._root_span.end(end_time=_to_nanos(end_time))
 
     @contextmanager
     def activate(self) -> Iterator["Trace"]:
@@ -310,6 +451,8 @@ class Trace(ActiveChildHost):
     # --- internals ---
     def _apply_trace_attrs(self) -> None:
         span = self._root_span
+        if span is None or self._writer is None:
+            return
         span.set_attribute(ATTR.OBSERVATION_TYPE, self._observation_type)
         # Overrides the Resource service.name for this trace group — see ``agent``.
         if self._agent:
