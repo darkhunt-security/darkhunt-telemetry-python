@@ -48,6 +48,15 @@ published patch.
   before the user does, with `@guard`'s configuration and `guardrail` spans. The
   caller acts on `verdict.blocked`; `refusal(verdict)` gives the text to show
   instead. `refusal` and `DarkhuntBlocked` now name all four stages.
+- **One run recorded by several processes.** For a run whose steps are spread over
+  several processes, such as a Temporal workflow's activities on several workers:
+  - **`trace_token(seed, within=None)`** makes the run's token before anything is
+    recorded (also in `darkhunt_telemetry.temporal`). It only computes, so a
+    workflow can call it with `workflow.uuid4()`.
+  - **`dh.join_trace(token, ...)`** records steps under the token and no span for
+    the run: the process holds nothing open, and `end()` does nothing.
+  - **`dh.trace(..., token=token)`** records the run itself with the ids the token
+    names, so the steps the others recorded are its children.
 - **`Trace.activate()`** makes a trace the current run for a block of code
   without ending it, and **`current_observation()`** returns that run. The
   `start_active_*` helpers now also set the current observation.
