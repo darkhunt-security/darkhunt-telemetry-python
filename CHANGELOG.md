@@ -57,6 +57,10 @@ published patch.
     the run: the process holds nothing open, and `end()` does nothing.
   - **`dh.trace(..., token=token)`** records the run itself with the ids the token
     names, so the steps the others recorded are its children.
+- **`id_generator` option on `DarkhuntTelemetry`.** An OpenTelemetry `IdGenerator` that
+  makes this client's trace and span ids, so they can be derived from the source records
+  and sending the same records again gives the same ids. A trace opened with a `token`
+  keeps the ids the token names. Ids stay random when it is left out.
 - **`Trace.activate()`** makes a trace the current run for a block of code
   without ending it, and **`current_observation()`** returns that run. The
   `start_active_*` helpers now also set the current observation.

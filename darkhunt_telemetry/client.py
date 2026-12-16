@@ -16,6 +16,7 @@ from typing import Any, Callable, Optional, Sequence, Set, TypedDict
 from opentelemetry.sdk.resources import SERVICE_NAME, SERVICE_VERSION, Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.sdk.trace.id_generator import IdGenerator
 from opentelemetry.trace import Tracer
 
 from ._ids import TokenIdGenerator
@@ -76,6 +77,15 @@ class DarkhuntTelemetry:
 
     Configuration resolves ``constructor arg > env var > default`` for each
     field. See the README for the full env-var table.
+
+    ``id_generator`` makes the trace and span ids of this client, in place of random
+    ones. Use it to derive ids from the source records, so that recording the same
+    records again gives the same spans instead of a second copy. It must follow
+    OpenTelemetry's ``IdGenerator`` contract: non-zero integers of 128 (trace) and 64
+    (span) bits, and an id that repeats only for the same span. A trace opened with a
+    ``token`` still takes its ids from the token; the generator makes the ids of the
+    spans under it. It belongs to this client only, and to the tracer the client
+    builds: a disabled client does not use it.
     """
 
     def __init__(
@@ -97,6 +107,7 @@ class DarkhuntTelemetry:
         application_id: Optional[str] = None,
         assessment_run_id: Optional[str] = None,
         on_error: Optional[Callable[[TelemetryEvent], None]] = None,
+        id_generator: Optional[IdGenerator] = None,
     ) -> None:
         # Ingest host, not the dashboard host (which redirects POSTs -> 405).
         base_url = base_url or _env("DARKHUNT_BASE_URL") or "https://api.darkhunt.ai/trace-hub"
@@ -170,6 +181,7 @@ class DarkhuntTelemetry:
                     if timeout_ms is not None
                     else _to_float(_env("DARKHUNT_TIMEOUT"), 10) * 1000
                 ),
+                id_generator=id_generator,
             )
             _active_instances.add(self)
             _ensure_atexit_handler()
@@ -415,6 +427,7 @@ class DarkhuntTelemetry:
         flush_at: int,
         flush_interval_ms: float,
         timeout_ms: float,
+        id_generator: Optional[IdGenerator] = None,
     ) -> None:
         resource = Resource.create({SERVICE_NAME: service_name, SERVICE_VERSION: LIB_VERSION})
         exporter = DarkhuntSpanExporter(
@@ -430,7 +443,9 @@ class DarkhuntTelemetry:
         # The id generator lets a trace be opened with the token it was given
         # beforehand (_ids.py).
         self._provider = TracerProvider(
-            resource=resource, shutdown_on_exit=False, id_generator=TokenIdGenerator()
+            resource=resource,
+            shutdown_on_exit=False,
+            id_generator=TokenIdGenerator(id_generator),
         )
         self._provider.add_span_processor(
             BatchSpanProcessor(
