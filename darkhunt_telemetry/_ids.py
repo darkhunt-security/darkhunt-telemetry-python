@@ -3,7 +3,8 @@ trace opened with a token needs (see ``_token.py``) — port of ``src/ids.ts``.
 
 OpenTelemetry gives a span its ids when it starts and takes none from the caller.
 It does ask the provider's id generator for them, so the generator here hands out
-the ids that were asked for, once, and random ones the rest of the time.
+the ids that were asked for, once, and the client's own the rest of the time: random
+ones, unless it was given an ``id_generator``.
 """
 
 from __future__ import annotations
@@ -22,20 +23,21 @@ _asked: ContextVar[Optional[Dict[str, int]]] = ContextVar("darkhunt_asked_ids", 
 
 
 class TokenIdGenerator(IdGenerator):
-    """The id generator of every tracer provider this SDK builds."""
+    """The id generator of every tracer provider this SDK builds: the ids asked for
+    with :func:`start_span_as` come first, ``own`` makes all the others."""
 
-    def __init__(self) -> None:
-        self._random = RandomIdGenerator()
+    def __init__(self, own: Optional[IdGenerator] = None) -> None:
+        self._own = own if own is not None else RandomIdGenerator()
 
     def generate_trace_id(self) -> int:
         asked = _asked.get()
         trace_id = asked.pop("trace_id", None) if asked is not None else None
-        return trace_id if trace_id is not None else self._random.generate_trace_id()
+        return trace_id if trace_id is not None else self._own.generate_trace_id()
 
     def generate_span_id(self) -> int:
         asked = _asked.get()
         span_id = asked.pop("span_id", None) if asked is not None else None
-        return span_id if span_id is not None else self._random.generate_span_id()
+        return span_id if span_id is not None else self._own.generate_span_id()
 
 
 def start_span_as(tracer: Tracer, ids: TokenIds, name: str, **kwargs: Any) -> Span:

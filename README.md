@@ -207,6 +207,7 @@ Every option resolves `constructor arg > env var > default`.
 | `flush_interval_ms`               | `DARKHUNT_FLUSH_INTERVAL` (seconds)           | `5` s                               |
 | `timeout_ms`                      | `DARKHUNT_TIMEOUT` (seconds)                  | `10` s                              |
 | `register_context_manager`        | `DARKHUNT_REGISTER_CONTEXT_MANAGER`           | `true`                              |
+| `id_generator`                    | — (option only)                               | random ids                          |
 
 > **Two rules when overriding `base_url`:** use the **ingest API host**
 > (`api…darkhunt.ai`), not the dashboard, and **keep the `/trace-hub` path** —
@@ -220,6 +221,12 @@ raises `ValueError` if tenant/workspace/application is missing after merging.
 > OpenTelemetry context is `contextvars`-based and always active, so span
 > nesting works with nothing to register. This option is kept for parity and
 > only ensures a global W3C propagator exists for `traceparent` inject/extract.
+
+> **Ids of your own.** `id_generator` takes an OpenTelemetry `IdGenerator`, which makes
+> this client's trace and span ids. Derive them from your source records when the same
+> records may be sent twice, so that a second copy has the same ids as the first. Ids
+> are non-zero integers of 128 (trace) and 64 (span) bits. A trace opened with a
+> `token` keeps the ids the token names.
 
 ## Data masking
 
