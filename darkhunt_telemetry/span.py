@@ -163,7 +163,9 @@ class _GenerationOptions(_SpanOptions):
     model: Optional[str] = None
     # Who served the model, sent as ``gen_ai.provider.name``. Use the OpenTelemetry
     # names where one exists: ``openai``, ``anthropic``, ``aws.bedrock``,
-    # ``gcp.vertex_ai``, ``azure.ai.openai``. Leave it out when unknown.
+    # ``gcp.vertex_ai``, ``azure.ai.openai``. Leave it out when unknown. A value can be
+    # replaced later but not removed, so when a fallback may serve the call, set it in
+    # ``end()``.
     model_provider: Optional[str] = None
     model_parameters: Optional[Dict[str, Any]] = None
     usage: Optional[Usage] = None

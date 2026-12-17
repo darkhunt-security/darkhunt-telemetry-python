@@ -129,6 +129,8 @@ Add `model_provider` next to `model` to record who served the model. Use the
 OpenTelemetry names where one exists (`openai`, `anthropic`, `aws.bedrock`,
 `gcp.vertex_ai`, `azure.ai.openai`), and leave it out when you don't know. The
 dashboard shows it as "Model provider", and Darkhunt uses it to look up the price.
+It can be replaced later but not removed, so if a fallback may serve the call, set it
+in `end()`.
 
 ### 4. Drain the buffer on shutdown
 
