@@ -161,6 +161,10 @@ class _SpanOptions:
 class _GenerationOptions(_SpanOptions):
     observation_type: ObservationType = "generation"
     model: Optional[str] = None
+    # Who served the model, sent as ``gen_ai.provider.name``. Use the OpenTelemetry
+    # names where one exists: ``openai``, ``anthropic``, ``aws.bedrock``,
+    # ``gcp.vertex_ai``, ``azure.ai.openai``. Leave it out when unknown.
+    model_provider: Optional[str] = None
     model_parameters: Optional[Dict[str, Any]] = None
     usage: Optional[Usage] = None
     cost: Optional[Cost] = None
@@ -232,6 +236,7 @@ class ActiveChildHost:
         name: str,
         *,
         model: Optional[str] = None,
+        model_provider: Optional[str] = None,
         model_parameters: Optional[Dict[str, Any]] = None,
         usage: Optional[Usage] = None,
         cost: Optional[Cost] = None,
@@ -268,6 +273,7 @@ class ActiveChildHost:
                 tool_arguments=tool_arguments,
                 start_time=start_time,
                 model=model,
+                model_provider=model_provider,
                 model_parameters=model_parameters,
                 usage=usage,
                 cost=cost,
@@ -562,6 +568,7 @@ class Generation(Span):
 
         self._apply_gen_attrs(
             model=opts.model,
+            model_provider=opts.model_provider,
             model_parameters=opts.model_parameters,
             usage=opts.usage,
             cost=opts.cost,
@@ -574,6 +581,7 @@ class Generation(Span):
         self,
         *,
         model: Optional[str] = None,
+        model_provider: Optional[str] = None,
         model_parameters: Optional[Dict[str, Any]] = None,
         usage: Optional[Usage] = None,
         cost: Optional[Cost] = None,
@@ -613,6 +621,7 @@ class Generation(Span):
             return self
         self._apply_gen_attrs(
             model=model,
+            model_provider=model_provider,
             model_parameters=model_parameters,
             usage=usage,
             cost=cost,
@@ -626,6 +635,7 @@ class Generation(Span):
         self,
         *,
         model: Optional[str] = None,
+        model_provider: Optional[str] = None,
         usage: Optional[Usage] = None,
         cost: Optional[Cost] = None,
         output: Any = None,
@@ -639,6 +649,7 @@ class Generation(Span):
         if not self._ended:
             if model:
                 self._set_model(model)
+            self._writer.set_string(GEN_AI.PROVIDER_NAME, model_provider)
             if usage:
                 self._set_usage(usage)
             if cost:
@@ -655,6 +666,7 @@ class Generation(Span):
         self,
         *,
         model: Optional[str],
+        model_provider: Optional[str],
         model_parameters: Optional[Dict[str, Any]],
         usage: Optional[Usage],
         cost: Optional[Cost],
@@ -667,6 +679,7 @@ class Generation(Span):
         once."""
         if model:
             self._set_model(model)
+        self._writer.set_string(GEN_AI.PROVIDER_NAME, model_provider)
         self._writer.set_json(ATTR.MODEL_PARAMETERS, model_parameters)
         if usage:
             self._set_usage(usage)
