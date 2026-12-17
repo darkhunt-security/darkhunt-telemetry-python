@@ -96,7 +96,9 @@ makes it the active OTel span (so provider auto-instrumentation nests under it):
 ```python
 trace = dh.trace("chat", session_id=session_id, user_id=user_id)
 
-with trace.start_active_generation("answer", model="claude-sonnet-5") as gen:
+with trace.start_active_generation(
+    "answer", model="claude-sonnet-5", model_provider="anthropic"
+) as gen:
     gen.update(input_messages=[{"role": "user", "content": prompt}])
     reply = call_llm(prompt)                       # span is ACTIVE here — timing is real
     gen.end(
@@ -122,6 +124,13 @@ gen.end(output_messages=[{"role": "assistant", "content": reply.text}], usage=..
 ```
 
 `update()` is for fields known at start; `end()` for fields known at finish.
+
+Add `model_provider` next to `model` to record who served the model. Use the
+OpenTelemetry names where one exists (`openai`, `anthropic`, `aws.bedrock`,
+`gcp.vertex_ai`, `azure.ai.openai`), and leave it out when you don't know. The
+dashboard shows it as "Model provider", and Darkhunt uses it to look up the price.
+It can be replaced later but not removed, so if a fallback may serve the call, set it
+in `end()`.
 
 ### 4. Drain the buffer on shutdown
 

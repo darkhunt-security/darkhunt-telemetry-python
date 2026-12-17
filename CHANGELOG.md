@@ -61,6 +61,10 @@ published patch.
   makes this client's trace and span ids, so they can be derived from the source records
   and sending the same records again gives the same ids. A trace opened with a `token`
   keeps the ids the token names. Ids stay random when it is left out.
+- **`model_provider` on generations.** Who served the model, sent as
+  `gen_ai.provider.name`. Set it when the generation starts, or with `update()` or
+  `end()`. The dashboard shows it as "Model provider", and the price lookup uses it.
+  Nothing is sent when it is left out.
 - **`Trace.activate()`** makes a trace the current run for a block of code
   without ending it, and **`current_observation()`** returns that run. The
   `start_active_*` helpers now also set the current observation.
