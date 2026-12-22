@@ -45,7 +45,16 @@ from .transports import (
     handoff_to_message_meta,
     handoffs_from_messages,
 )
-from .types import ChatMessage, Cost, Metadata, ObservationLevel, ObservationType, Usage
+from .types import (
+    ChatMessage,
+    Cost,
+    GuardContext,
+    GuardContextValue,
+    Metadata,
+    ObservationLevel,
+    ObservationType,
+    Usage,
+)
 
 __all__ = [
     "__version__",
@@ -73,6 +82,8 @@ __all__ = [
     "Cost",
     "Metadata",
     "ChatMessage",
+    "GuardContext",
+    "GuardContextValue",
     # transports
     "TRACEPARENT_HEADER",
     "handoff_to_http_headers",

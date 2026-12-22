@@ -35,7 +35,7 @@ from .span import (
     to_otel_links,
     token_to_context,
 )
-from .types import Metadata, ObservationType
+from .types import GuardContext, Metadata, ObservationType
 
 if TYPE_CHECKING:
     from types import TracebackType
@@ -86,6 +86,7 @@ class Trace(ActiveChildHost):
         user_id: Optional[str] = None,
         user_email: Optional[str] = None,
         user_roles: Optional[Sequence[str]] = None,
+        context: Optional[GuardContext] = None,
         tags: Optional[Sequence[str]] = None,
         metadata: Optional[Metadata] = None,
         release: Optional[str] = None,
@@ -128,6 +129,7 @@ class Trace(ActiveChildHost):
         self._user_id = user_id
         self._user_email = user_email
         self._user_roles = _to_roles(user_roles)
+        self._guard_context = context
         self._tags = list(tags) if tags else None
         self._metadata = metadata
         self._release = release
@@ -237,6 +239,7 @@ class Trace(ActiveChildHost):
         user_id: Optional[str] = None,
         user_email: Optional[str] = None,
         user_roles: Optional[Sequence[str]] = None,
+        context: Optional[GuardContext] = None,
         tags: Optional[Sequence[str]] = None,
         metadata: Optional[Metadata] = None,
         release: Optional[str] = None,
@@ -261,6 +264,7 @@ class Trace(ActiveChildHost):
             user_id=user_id,
             user_email=user_email,
             user_roles=user_roles,
+            context=context,
             tags=tags,
             metadata=metadata,
             release=release,
@@ -338,6 +342,14 @@ class Trace(ActiveChildHost):
         return self._user_roles
 
     @property
+    def guard_context(self) -> Optional[GuardContext]:
+        """What your application says about the situation, by name, such as
+        ``{"conversation": "channel"}``: the ``context`` this trace was given. Sent
+        with guard checks, where a rule's condition reads it as ``context.<name>``;
+        not recorded on spans. (:attr:`context` is OpenTelemetry's.)"""
+        return self._guard_context
+
+    @property
     def agent(self) -> Optional[str]:
         """Logical agent owning this trace — the topology node identity."""
         return self._agent
@@ -355,6 +367,7 @@ class Trace(ActiveChildHost):
         user_id: Optional[str] = None,
         user_email: Optional[str] = None,
         user_roles: Optional[Sequence[str]] = None,
+        context: Optional[GuardContext] = None,
         tags: Optional[Sequence[str]] = None,
         metadata: Optional[Metadata] = None,
         release: Optional[str] = None,
@@ -380,6 +393,8 @@ class Trace(ActiveChildHost):
             self._user_email = user_email
         if user_roles is not None:
             self._user_roles = _to_roles(user_roles)
+        if context is not None:
+            self._guard_context = context
         if tags is not None:
             self._tags = list(tags)
         if metadata is not None:

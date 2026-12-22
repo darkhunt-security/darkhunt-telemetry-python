@@ -24,6 +24,7 @@ from ._version import __version__ as LIB_VERSION
 from .exporter import DarkhuntSpanExporter, ExporterStats, TelemetryEvent
 from .otel_globals import register_otel_context_globals
 from .trace import Trace
+from .types import GuardContext
 
 LIB_NAME = "darkhunt-telemetry"
 
@@ -210,6 +211,7 @@ class DarkhuntTelemetry:
         user_id: Optional[str] = None,
         user_email: Optional[str] = None,
         user_roles: Optional[Sequence[str]] = None,
+        context: Optional[GuardContext] = None,
         tags: Optional[Sequence[str]] = None,
         metadata: Optional[dict] = None,
         release: Optional[str] = None,
@@ -230,6 +232,10 @@ class DarkhuntTelemetry:
         ``user_roles`` are the roles your application says the person has, such as
         ``administrator``. They are sent with guard checks, where a rule's condition
         can read them, and are not recorded on spans.
+
+        ``context`` is what your application knows about the situation, by name, such
+        as ``{"conversation": "channel"}``. It is sent with guard checks too, where a
+        rule's condition reads it as ``context.<name>``, and is not recorded on spans.
 
         ``agent`` names the logical agent this trace belongs to — the **topology
         node identity** — for a process hosting several agents behind one client.
@@ -281,6 +287,7 @@ class DarkhuntTelemetry:
             user_id=user_id,
             user_email=user_email,
             user_roles=user_roles,
+            context=context,
             tags=tags,
             metadata=metadata,
             agent=agent,
@@ -306,6 +313,7 @@ class DarkhuntTelemetry:
         user_id: Optional[str] = None,
         user_email: Optional[str] = None,
         user_roles: Optional[Sequence[str]] = None,
+        context: Optional[GuardContext] = None,
         tags: Optional[Sequence[str]] = None,
         metadata: Optional[dict] = None,
         release: Optional[str] = None,
@@ -342,6 +350,7 @@ class DarkhuntTelemetry:
             user_id=user_id,
             user_email=user_email,
             user_roles=user_roles,
+            context=context,
             tags=tags,
             metadata=metadata,
             agent=agent,

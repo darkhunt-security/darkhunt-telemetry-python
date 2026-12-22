@@ -15,6 +15,10 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
 
 from darkhunt_telemetry.guard import reset_config
 
+#: What the masking rule of ``_Verify.mask`` finds, and what stands there instead.
+CARD = "4111 1111 1111 1111"
+MARKER = "[CREDIT_CARD]"
+
 
 class _Mem:
     def __init__(self):
@@ -39,7 +43,8 @@ def mem():
 
 class _Verify:
     """A /verify stand-in: records each request and answers from ``rules``,
-    a ``{(stage, tool): response}`` map (ALLOW when absent)."""
+    a ``{(stage, tool): response}`` map (ALLOW when absent). A response may be a
+    function of the request's body."""
 
     def __init__(self):
         self.requests: list = []
@@ -55,6 +60,8 @@ class _Verify:
                 answer = stub.rules.get(
                     (body["stage"], (body.get("tool") or {}).get("name", "")), {"decision": "ALLOW"}
                 )
+                if callable(answer):
+                    answer = answer(body)
                 payload = json.dumps({"stage": body["stage"], "failed": False, **answer}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -105,6 +112,29 @@ class _Verify:
                 }
             ],
         }
+
+    def mask(self, stage, tool, rule="Mask card numbers"):
+        """A rule that masks ``CARD``, as the guardrail manager answers it: with the
+        masked content for a caller that uses it, DENY for any other, and nothing
+        without a card."""
+        key = {"TOOL_CALL": "arguments", "TOOL_RESULT": "result"}.get(stage, "messages")
+
+        def answer(body):
+            text = json.dumps(body["messages"] if key == "messages" else body["tool"][key])
+            found = text.count(CARD)
+            if not found:
+                return {"decision": "ALLOW"}
+            decision = "ALLOW" if body.get("acceptsMasked") is True else "DENY"
+            matched = [{"ruleId": "r-5", "ruleName": rule, "action": decision, "masks": True}]
+            if decision == "DENY":
+                return {"decision": decision, "matchedRules": matched}
+            masked = {
+                key: json.loads(text.replace(CARD, MARKER)),
+                "findings": {"credit_card": found},
+            }
+            return {"decision": decision, "matchedRules": matched, "masked": masked}
+
+        self.rules[(stage, tool)] = answer
 
     def stages(self):
         return [

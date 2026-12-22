@@ -7,7 +7,7 @@ runtime, so callers never have to construct ``TypedDict`` instances explicitly.
 from __future__ import annotations
 
 # Literal and TypedDict are in typing since 3.8; the package floor is 3.9.
-from typing import Any, Dict, Literal, Optional, TypedDict
+from typing import Any, Dict, Literal, Mapping, Optional, Sequence, TypedDict, Union
 
 ObservationType = Literal[
     "span",
@@ -37,6 +37,17 @@ OBSERVATION_TYPES = (
     "embedding",
     "guardrail",
 )
+
+
+#: One thing said about the situation a guard check is made in.
+GuardContextValue = Union[str, int, float, bool, Sequence[Union[str, int, float, bool]]]
+
+#: What the caller knows about the situation a guard check is made in, by name. A
+#: rule's condition reads it as ``context.<name>``: ``context.conversation==channel``.
+#: At most 20 names of 1 to 64 letters, digits, ``_``, ``-`` or ``.``, starting with a
+#: letter; at most 20 values under a name; a string of at most 256 characters.
+#: Anything else is left out with a warning.
+GuardContext = Mapping[str, GuardContextValue]
 
 
 class Usage(TypedDict, total=False):
@@ -72,6 +83,8 @@ __all__ = [
     "Usage",
     "Cost",
     "ChatMessage",
+    "GuardContext",
+    "GuardContextValue",
     "Metadata",
     "Any",
     "Optional",

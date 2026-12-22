@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Optional, Tuple
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Tuple
 
 Stage = str  # "INPUT" | "TOOL_CALL" | "TOOL_RESULT" | "OUTPUT"
 
@@ -15,6 +15,23 @@ class RuleMatch:
     action: str
     #: The rule denied, and an approval would let the call past it.
     requires_approval: bool = False
+    #: The rule masks: ``action`` is then ``ALLOW``, or ``DENY`` for a caller that
+    #: cannot use masked content.
+    masks: bool = False
+
+
+@dataclass(frozen=True)
+class MaskedContent:
+    """The content to go on with, where a rule masked part of it."""
+
+    #: ``INPUT`` / ``OUTPUT``: every message of the check, in the same order.
+    messages: Optional[List[Dict[str, str]]] = None
+    #: ``TOOL_CALL``: the arguments to run the tool with, by parameter name.
+    arguments: Optional[Dict[str, Any]] = None
+    #: ``TOOL_RESULT``: what to use as the tool's result.
+    result: Any = None
+    #: How many of what was masked, by name (``credit_card``). Never a value.
+    findings: Dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -53,6 +70,17 @@ class Verdict:
     blocked: bool = False
     #: Rules an approval let the call past.
     excepted_rules: Tuple[ExceptedRule, ...] = ()
+    #: A rule masked part of the content: use this in place of your own. Set only in
+    #: enforce mode, and only for a caller that said it uses it (``accepts_masked``;
+    #: ``@guard`` uses it by itself). In shadow, ``masked_findings`` says what would
+    #: be masked.
+    masked: Optional[MaskedContent] = None
+    #: What was masked, or would be in shadow, by name and sorted. Never a value.
+    masked_findings: Tuple[str, ...] = ()
+    #: A rule masked, and the masked content did not come or cannot be used. Going on
+    #: with the original would undo the rule, so enforce mode blocks, whatever its
+    #: fail mode is.
+    mask_missing: bool = False
 
     @property
     def denied(self) -> bool:
@@ -74,18 +102,49 @@ class Verdict:
         return bool(denying) and all(r.requires_approval for r in denying)
 
     @property
+    def mask_rules(self) -> Tuple[RuleMatch, ...]:
+        """The matched rules that mask."""
+        return tuple(r for r in self.matched_rules if r.masks)
+
+    @property
+    def masked_text(self) -> Optional[str]:
+        """The masked text of a check of one text or message (``masked`` holds it
+        too). ``None`` when nothing was masked: the text you checked is the one to
+        use. Also ``None`` for a list of two or more messages: use
+        ``masked.messages`` there."""
+        messages = self.masked.messages if self.masked is not None else None
+        return messages[0]["content"] if messages is not None and len(messages) == 1 else None
+
+    @property
     def unanswered(self) -> bool:
-        return self.decision is None
+        """Darkhunt gave no answer that can be followed: none at all (a timeout, a
+        network error, an error status, no tenant), or one that masks without the
+        masked content."""
+        return self.decision is None or self.mask_missing
+
+    @property
+    def deciding_rule(self) -> Optional[RuleMatch]:
+        """The matched rule the decision comes from: one that denied, when the call
+        is denied, even where a rule that masks matched it too and stands first."""
+        deciding = (
+            [r for r in self.matched_rules if r.action == "DENY"]
+            if self.denied
+            else self.mask_rules
+        )
+        return next(iter(deciding or self.matched_rules), None)
 
     @property
     def reason(self) -> str:
         """The rule that decided it, or why there was no decision."""
-        if self.matched_rules:
-            return self.matched_rules[0].rule_name
+        rule = self.deciding_rule
+        if rule is not None:
+            return rule.rule_name
         if self.error:
             return f"Darkhunt unavailable ({self.error})"
         if self.failed:
             return "Darkhunt could not classify this in time"
+        if self.masked is not None:
+            return "masked by policy"
         return ""
 
 

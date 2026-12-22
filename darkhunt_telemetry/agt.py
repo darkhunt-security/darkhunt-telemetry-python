@@ -34,7 +34,6 @@ import contextvars
 import functools
 import inspect
 import uuid
-from dataclasses import replace
 from typing import Any, Callable, Dict, Mapping, Optional, Union
 
 from ._current import current_observation
@@ -43,6 +42,7 @@ from .guard.decorator import (
     DEFAULT_EXCLUDE,
     _capped,
     _client,
+    _context_to_send,
     _json_safe,
     _place_of,
     _roles_to_send,
@@ -50,6 +50,7 @@ from .guard.decorator import (
     _trace_of,
     _warn_once,
     record_verdict,
+    settle,
 )
 from .guard.verdict import Verdict
 
@@ -63,18 +64,10 @@ _RUNS: Dict[str, Any] = {}
 STAGES = {"pre_tool_call": "TOOL_CALL", "post_tool_call": "TOOL_RESULT"}
 
 
-def _blocks(cfg: GuardConfig, v: Verdict) -> bool:
-    if cfg.mode != "enforce":
-        return False
-    if v.unanswered:
-        return cfg.fail == "closed"
-    return v.denied
-
-
 def _acs_verdict(v: Verdict) -> Dict[str, Any]:
     """A /verify verdict as an ACS verdict. ``warn`` lets the call through and
     keeps the reason in AGT's own telemetry."""
-    rule = v.matched_rules[0] if v.matched_rules else None
+    rule = v.deciding_rule
     if v.blocked:
         code = f"darkhunt:{rule.rule_id}" if rule else "darkhunt:unavailable"
         # AGT hands on only the reason and the message, so the message says it.
@@ -157,6 +150,9 @@ class DarkhuntPolicy:
             "userId": user.get("id") or getattr(trace, "user_id", None),
             "userEmail": getattr(trace, "user_email", None),
             "userRoles": _roles_to_send(roles),
+            # Never "acceptsMasked": AGT gives a policy no way to put masked content in
+            # the place of the original, so a rule that masks denies here.
+            "context": _context_to_send(trace, cfg),
             "source": cfg.source
             or (envelope.get("agent") or {}).get("id")
             or getattr(trace, "agent", None)
@@ -177,7 +173,7 @@ class DarkhuntPolicy:
         else:
             timeout = cfg.call_timeout_s if stage == "TOOL_CALL" else cfg.result_timeout_s
             v = _client.verify(cfg, tenant_id=tenant, body=body, timeout_s=timeout)
-        v = replace(v, mode=cfg.mode, blocked=_blocks(cfg, v), session_id=session)
+        v = settle(cfg, v, session)
         if g is not None:
             record_verdict(g, host, v)
         if cfg.on_verdict is not None:
