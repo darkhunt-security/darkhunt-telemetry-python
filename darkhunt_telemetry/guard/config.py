@@ -6,6 +6,8 @@ import os
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Callable, Dict, Literal, Optional
 
+from ..types import GuardContext
+
 if TYPE_CHECKING:
     from .verdict import Verdict
 
@@ -52,6 +54,10 @@ class GuardConfig:
     ``tenant_id`` / ``workspace_id`` / ``application_id``
         Fallback routing for calls made outside an active trace. Inside one, the
         trace's own routing is used.
+    ``context``
+        What to say about the situation when the current trace says nothing: a
+        rule's condition reads it as ``context.<name>``. A trace's own ``context``
+        replaces it whole.
     """
 
     url: str = DEFAULT_URL
@@ -67,6 +73,7 @@ class GuardConfig:
     headers: Dict[str, str] = field(default_factory=dict)
     source: Optional[str] = None
     on_verdict: "Optional[Callable[[Verdict], None]]" = None
+    context: Optional[GuardContext] = None
 
     def __post_init__(self) -> None:
         if self.mode not in ("enforce", "shadow", "off"):

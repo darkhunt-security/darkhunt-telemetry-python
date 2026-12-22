@@ -431,6 +431,9 @@ guarded call makes up to two checks against the guardrail manager's `/verify`:
 - **`TOOL_RESULT`**, with what it returned (`after=True`, the default). A block
   means it ran but its output is withheld.
 
+A rule can also **mask** part of either, such as a card number, and let the rest
+through: see **Masking** below.
+
 ```python
 from darkhunt_telemetry.guard import configure_guard, guard
 
@@ -475,6 +478,7 @@ Enforce mode **requires** an explicit `fail`.
 | `result_timeout_s`              | `DARKHUNT_GUARD_TIMEOUT_RESULT` | `5.0` s                                   |
 | `max_result_bytes`              | `DARKHUNT_GUARD_MAX_RESULT`     | `65536` (larger results are sent truncated) |
 | `headers`                       | `DARKHUNT_GUARD_HEADERS`        | — (`K=V,K2=V2`)                            |
+| `context`                       | —                               | — (used when the trace says none)         |
 | `on_verdict`                    | —                               | — (a hook called with every `Verdict`)    |
 
 **Roles.** A rule can be written for people with a role, or for everybody but them.
@@ -489,6 +493,21 @@ them. A check carries at most 20 roles of 1 to 64 characters each; others are le
 with a warning. Roles are sent with checks only and are not recorded on spans. Each
 trace names its own: one opened from a handoff does not inherit them, and a check
 made outside a trace carries none.
+
+**Context.** A rule can also read what your application knows about the situation, such
+as who can see the answer. Say it on the trace, by names of your own, and a condition
+reads it as `context.<name>` (`context.conversation==channel`):
+
+```python
+trace = dh.trace("chat", session_id=session_id, context={"conversation": "channel"})
+```
+
+A value is a string, a number, a boolean, or a list of those. A check carries at most
+20 names of 1 to 64 letters, digits, `_`, `-` or `.`, starting with a letter, with at
+most 20 values each and strings of at most 256 characters; anything else is left out with
+a warning. Like roles, it is your application's word, goes with checks only, and is
+not recorded on spans. `configure_guard(context=...)` is what a check says when its trace
+says nothing, or there is no trace; a trace's own `context` replaces it whole.
 
 **Approval.** A rule in the dashboard can deny a call until somebody approves it
 ("Requires approval"). An approval is itself a rule ("Approved") that names who it is
@@ -508,6 +527,39 @@ def send_refund(order_id: str, amount: float) -> str: ...
 The default refusal ends with *"It needs approval."* in that case, and so does the
 message of `DarkhuntBlocked`. Asking for the approval, and recording it as a rule, is
 your application's part.
+
+**Masking.** A rule in the dashboard can mask what it finds and let the call go on. In
+`enforce` mode `@guard` then uses the masked content by itself: the function runs with
+the masked arguments, the caller gets the masked result, and the tool span `@guard`
+opened records those instead of the originals. In `shadow` nothing is replaced, and the
+check is recorded as *"Would mask (shadow)"*.
+
+- **Arguments:** each masked one is replaced by name, and the others stay as they are.
+  Something masked inside an argument that is not plain data (a model, a date) has no
+  way back by itself, so the call is blocked. Say how it goes back with `apply_args`:
+
+  ```python
+  def back(masked: dict, original: dict) -> dict:  # each by parameter name
+      # masked["payment"] is what was sent for checking: str(payment)
+      return {**original, "payment": original["payment"].without_card()}
+
+  @guard(apply_args=back)  # raise when there is no exact way back: the call is blocked
+  def pay(payment: Payment, note: str) -> str: ...
+  ```
+
+  Never hand back a part of an original that was masked.
+- **Results your code reads:** the masked result has the original's shape, but an id in it
+  may be a marker now, and one over the size limit is a dict of another shape. Say what
+  the caller gets with `apply_result=lambda masked, original: ...`, and raise when your
+  code cannot go on with it: the result is then withheld, as by a rule that denies.
+- **A masked result is plain JSON.** A model, a date or a tuple in it comes back as the
+  text or the list it was checked as.
+- **Size:** a result over `max_result_bytes` is checked by its beginning. Masked, the
+  caller gets that masked beginning, as `{"truncated": True, "bytes": ..., "head": ...}`,
+  and not the original.
+- **A masked answer without the masked content blocks,** whatever the fail mode is.
+- On the `Verdict`: `masked` is the content used, `masked_findings` the names of what was
+  masked (`credit_card`), never a value.
 
 Notes:
 
@@ -549,6 +601,21 @@ with trace.activate():
   (`DARKHUNT_GUARD_MAX_RESULT`) if your requests or answers can be longer.
 - **Act on `verdict.blocked`,** as with tools: a DENY in `shadow` mode is
   `denied` but not `blocked`.
+- **Masking is opt-in here,** since only your code can use the masked text. Pass
+  `accepts_masked=True` and use the masked content in place of your own. Without it, a
+  rule that masks blocks:
+
+  ```python
+  verdict = check_output(answer, accepts_masked=True)
+  if verdict.blocked:
+      return refusal(verdict)
+  return answer if verdict.masked_text is None else verdict.masked_text
+  ```
+
+  When you passed a list of messages, use `verdict.masked.messages` when `verdict.masked`
+  is set: `masked_text` is `None` for a list of two or more. A text over the size limit is
+  sent cut, ending in `[truncated: N bytes]`; its masked text is that cut one, so what was
+  not checked is not shown. Both are `None` in `shadow`, where nothing is replaced.
 
 ## Microsoft Agent Governance Toolkit (optional, experimental)
 
@@ -611,6 +678,8 @@ What to know:
   pass the current run through for you; with AGT's own adapters, put the session
   and the person in the snapshot's `envelope` (`session.id`, `user.id`,
   `user.roles`).
+- **A rule that masks denies here.** AGT gives the policy no way to put masked content in
+  the place of the original.
 - **`DarkhuntPolicy` never raises.** ACS turns a dispatcher error into a deny, so
   the plug-in applies your `fail` mode itself.
 - **Only `allow`, `deny` and `warn` are mapped.** ACS's `transform` (redact) has

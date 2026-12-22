@@ -7,12 +7,12 @@ does not arrive in time is handled by the fail mode instead.
 from __future__ import annotations
 
 import time
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
 from .config import GuardConfig
-from .verdict import ExceptedRule, RuleMatch, Verdict
+from .verdict import ExceptedRule, MaskedContent, RuleMatch, Verdict
 
 
 def _rules(raw: Any) -> Tuple[RuleMatch, ...]:
@@ -25,6 +25,7 @@ def _rules(raw: Any) -> Tuple[RuleMatch, ...]:
                     rule_name=str(r.get("ruleName", "")),
                     action=str(r.get("action", "")),
                     requires_approval=r.get("requiresApproval") is True,
+                    masks=r.get("masks") is True,
                 )
             )
     return tuple(out)
@@ -45,6 +46,44 @@ def _excepted(raw: Any) -> Tuple[ExceptedRule, ...]:
                 )
             )
     return tuple(out)
+
+
+def _masked_messages(given: Any, sent: Any) -> Optional[List[Dict[str, str]]]:
+    """The masked messages, when they are the ones that were sent: as many, each
+    with a text."""
+    if not isinstance(given, list) or not isinstance(sent, list) or len(given) != len(sent):
+        return None
+    out = []
+    for message, asked in zip(given, sent):
+        if not isinstance(message, dict) or not isinstance(message.get("content"), str):
+            return None
+        out.append({"role": asked["role"], "content": message["content"]})
+    return out
+
+
+def _usable_masked(stage: str, masked: Any, body: Dict[str, Any]) -> Optional[MaskedContent]:
+    """The masked part of an answer, or ``None`` when it does not hold what the
+    stage needs."""
+    # A caller that did not say it uses masked content would go on with its own.
+    if body.get("acceptsMasked") is not True or not isinstance(masked, dict):
+        return None
+    raw = masked.get("findings")
+    findings = {
+        str(name): count
+        for name, count in (raw.items() if isinstance(raw, dict) else ())
+        if isinstance(count, int) and not isinstance(count, bool)
+    }
+    if stage == "TOOL_CALL":
+        arguments = masked.get("arguments")
+        if not isinstance(arguments, dict):
+            return None
+        return MaskedContent(arguments=arguments, findings=findings)
+    if stage == "TOOL_RESULT":
+        if "result" not in masked:
+            return None
+        return MaskedContent(result=masked["result"], findings=findings)
+    messages = _masked_messages(masked.get("messages"), body.get("messages"))
+    return None if messages is None else MaskedContent(messages=messages, findings=findings)
 
 
 class VerifyClient:
@@ -94,14 +133,27 @@ class VerifyClient:
         decision: Optional[str] = data.get("decision")
         if decision not in ("ALLOW", "DENY"):
             return unanswered("unreadable response")
+        matched_rules = _rules(data.get("matchedRules"))
+        # Allowed, but not as it was sent: without the masked content there is nothing
+        # to go on with.
+        masks = decision == "ALLOW" and (
+            isinstance(data.get("masked"), dict)
+            or any(r.masks and r.action == "ALLOW" for r in matched_rules)
+        )
+        masked = _usable_masked(stage, data.get("masked"), body) if masks else None
+        mask_missing = masks and masked is None
         return Verdict(
             tool=tool,
             stage=stage,
             decision=decision,
-            matched_rules=_rules(data.get("matchedRules")),
+            matched_rules=matched_rules,
             observed_rules=_rules(data.get("observedRules")),
             excepted_rules=_excepted(data.get("exceptedRules")),
             failed=bool(data.get("failed")),
+            error="masked content missing or unusable" if mask_missing else None,
+            masked=masked,
+            masked_findings=tuple(sorted(masked.findings)) if masked is not None else (),
+            mask_missing=mask_missing,
             latency_ms=(time.perf_counter() - start) * 1000,
             session_id=body.get("sessionId"),
         )

@@ -404,6 +404,10 @@ def send_referral(to: str, subject: str, message: str) -> dict: ...
   to `user_id`. Every check of that run carries them; they are not recorded on
   spans. A rule written for a role reads a run that names none as a person
   without it.
+* **Say where the run happens when rules read it.** Pass
+  `context={"conversation": "channel"}` (or `"direct_message"`) to `dh.trace(...)`,
+  `join_trace(...)` or `trace.update(...)`. A rule's condition reads any name you
+  send as `context.<name>`. Sent with checks only, not recorded on spans.
 * **Reuse an existing tool span.** If the code already opens a tool span for the
   call (`start_active_span(name, observation_type="tool", tool_name=name)`), the
   guard puts its `guardrail` spans under it instead of opening a second one.
@@ -421,6 +425,24 @@ Never let a refusal *string* flow into code that expects a list or dict.
 A rule can also deny a call until somebody approves it. `verdict.requires_approval`
 is then true and the default refusal ends with "It needs approval." To hand such
 a call to whoever approves, give `on_deny` a callable that reads it.
+
+### Rules that mask
+
+A rule can mask what it finds (a card number) and let the rest through. `@guard`
+then runs the function with the masked arguments and returns the masked result by
+itself, in `enforce` mode only. Three cases need code:
+
+- **An argument that is not plain data** (a model, a date) with something masked in it
+  blocks the call. `apply_args=lambda masked, original: {...}` is the way back, each by
+  parameter name. Raise in it when there is no exact one.
+- **When code reads the result** (an id it asks again with), not only a model, add
+  `apply_result=lambda masked, original: ...` and raise when that code cannot go on with
+  the masked one; the result is then withheld.
+- **`check_input` / `check_output`** need `accepts_masked=True`, and the caller must then
+  use the masked content: `verdict.masked_text` when it is not `None` and you checked one
+  text, `verdict.masked.messages` when `verdict.masked` is set and you checked a list of
+  messages. `masked_text` is `None` for a list of two or more, so falling back to the
+  original there would undo the rule.
 
 ### Rollout and verification
 
